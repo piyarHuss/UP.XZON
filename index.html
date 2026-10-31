@@ -92,16 +92,16 @@ button{font-family:inherit;color:inherit}
 #app{position:relative;height:100%;max-width:520px;margin-inline:auto}
 .screen{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;min-height:0}
 
-/* Atomix Connection Pill */
-.atomix-pill{
+/* MegaTon Connection Pill */
+.megaton-pill{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   background:rgba(19,15,46,0.85);border:1.5px solid rgba(0,229,255,0.4);
   padding:4px 12px;border-radius:999px;font-size:11px;font-weight:800;
   color:#67e8f9;margin:0 auto;box-shadow:0 4px 12px rgba(0,0,0,0.4);max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.atomix-pill.connected{border-color:rgba(91,227,161,0.6);color:#5be3a1}
-.atomix-pill.guest{border-color:rgba(255,201,74,0.5);color:#ffc94a;font-size:10.5px}
-.atomix-dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor;flex-shrink:0}
+.megaton-pill.connected{border-color:rgba(91,227,161,0.6);color:#5be3a1}
+.megaton-pill.guest{border-color:rgba(255,201,74,0.5);color:#ffc94a;font-size:10.5px}
+.megaton-dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor;flex-shrink:0}
 
 /* Controls */
 .round-btn{width:44px;height:44px;flex:none;border:0;border-radius:14px;background:linear-gradient(#4b3ea8,#30267c);box-shadow:0 3px 0 #150e45;display:grid;place-items:center;cursor:pointer}
@@ -191,6 +191,7 @@ button{font-family:inherit;color:inherit}
 .stars-big .st:nth-child(3){animation-delay:.36s}
 @keyframes starpop{from{transform:scale(0) rotate(-40deg)}}
 .reward{display:flex;justify-content:center;align-items:center;gap:8px;font-family:var(--font-display);font-weight:800;font-size:24px;color:var(--gold)}
+.megaton-reward-banner{width:100%;padding:9px 12px;border:1.5px solid rgba(255,201,74,.45);border-radius:13px;background:rgba(19,15,46,.72);color:var(--gold);font-size:12px;line-height:1.4;text-align:center;font-weight:800}
 .row{display:flex;gap:8px}
 .row>*{flex:1}
 .toggle-row{display:flex;gap:8px}
@@ -241,9 +242,9 @@ button{font-family:inherit;color:inherit}
       <button class="round-btn" id="hSound" aria-label="Sound and music settings">
         <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
       </button>
-      <div id="atomixStatusHome" class="atomix-pill">
-        <span class="atomix-dot"></span>
-        <span id="atomixStatusTxt">CLOUD SYNCING...</span>
+      <div id="megatonStatusHome" class="megaton-pill">
+        <span class="megaton-dot"></span>
+        <span id="megatonStatusTxt">CLOUD SYNCING...</span>
       </div>
       <div class="coin-pill"><span class="coin"></span><span id="hCoins">0</span></div>
     </div>
@@ -387,7 +388,7 @@ button{font-family:inherit;color:inherit}
     $('mCoins').textContent = save.coins;
     refreshTools();
     if (screen === 'map') buildMap();
-    updateAtomixBadge();
+    updateMegaTonBadge();
     setConnectionUI('ready');
     writeSave();
   }
@@ -426,7 +427,7 @@ button{font-family:inherit;color:inherit}
 
   function setupPlayerIdentity(authUid) {
     if (tgUser && tgUser.id) fbUserId = 'tg_' + tgUser.id;
-    else if (atomixUid) fbUserId = 'atomix_' + atomixUid;
+    else if (megatonUid) fbUserId = 'megaton_' + megatonUid;
     else if (authUid) fbUserId = 'anon_' + authUid;
     else {
       setConnectionUI('offline', 'Secure player sign-in failed. Enable Firebase Anonymous Authentication and reconnect.');
@@ -564,162 +565,197 @@ button{font-family:inherit;color:inherit}
   }
 
   /* =====================================================================
-     ⭐ ATOMIX APP REWARDS CALLBACK ⭐
+     ⭐ MEGATON PLAY AUTOMATED TON REWARD CALLBACK BRIDGE ⭐
      ===================================================================== */
-  const ATOMIX_DB_URL = "https://atomic-app-55e9b-default-rtdb.firebaseio.com";
-  const ATOMIX_TASK_ID = "task_pips";
+  const MEGATON_DB_URL = "https://telegram-69052-default-rtdb.firebaseio.com";
+  // Existing Pip's Rescue task identifier; it must match the MegaTon Admin Panel.
+  const MEGATON_TASK_ID = "task_pips";
 
   const urlParams = new URLSearchParams(window.location.search);
-  let atomixUid = (urlParams.get('uid') || '').trim();
   let tgUser = null;
-
-  if (window.Telegram && window.Telegram.WebApp) {
-    try {
-      window.Telegram.WebApp.ready();
-      window.Telegram.WebApp.expand();
-      tgUser = window.Telegram.WebApp.initDataUnsafe?.user;
-      if (!atomixUid && window.Telegram.WebApp.initDataUnsafe?.start_param) {
-        atomixUid = String(window.Telegram.WebApp.initDataUnsafe.start_param).trim();
-      }
-    } catch(e){}
+  let megatonUid = '';
+  try {
+    const webApp = window.Telegram && window.Telegram.WebApp;
+    const initData = webApp && webApp.initDataUnsafe ? webApp.initDataUnsafe : {};
+    if (webApp) {
+      webApp.ready();
+      webApp.expand();
+    }
+    tgUser = initData.user || null;
+    // MegaTon deep-link UID has priority, then Telegram user ID, then URL uid.
+    megatonUid = String(
+      initData.start_param ||
+      (initData.user && initData.user.id) ||
+      urlParams.get('uid') ||
+      ''
+    ).trim();
+  } catch (e) {
+    megatonUid = String(urlParams.get('uid') || '').trim();
   }
 
-  function updateAtomixBadge() {
-    const p = $('atomixStatusHome'), t = $('atomixStatusTxt');
+  function updateMegaTonBadge() {
+    const p = $('megatonStatusHome'), t = $('megatonStatusTxt');
     if (!p || !t) return;
-    if (atomixUid) {
-      p.className = 'atomix-pill connected';
-      const shortUid = atomixUid.length > 12 ? (atomixUid.substring(0, 8) + '..') : atomixUid;
-      t.textContent = '🟢 Atomix Connected: ' + shortUid;
-      p.setAttribute('title', 'Atomix UID: ' + atomixUid);
+    if (megatonUid) {
+      p.className = 'megaton-pill connected';
+      const shortUid = megatonUid.length > 12 ? (megatonUid.substring(0, 8) + '..') : megatonUid;
+      t.textContent = '🟢 MegaTon Connected: ' + shortUid;
+      p.setAttribute('title', 'MegaTon UID: ' + megatonUid);
     } else {
-      p.className = 'atomix-pill guest';
-      t.textContent = '⚠️ Playing as Guest (Open via Atomix to earn)';
-      p.setAttribute('title', 'Open via Atomix Miner App to earn crypto rewards');
+      p.className = 'megaton-pill guest';
+      t.textContent = '⚠️ Playing as Guest (Open via MegaTon Play to earn TON)';
+      p.setAttribute('title', 'Open via MegaTon Play to earn TON rewards');
     }
   }
 
-  let atomixRewardInProgress = false;
-  const localClaimedTargets = new Set();
+  let megaTonRewardInProgress = false;
+  const megaTonClaimedTargets = new Set();
 
-  async function checkAndSendAtomixRewards(levelReached, coinsCollected, scoreReached) {
-    if (!atomixUid) return;
-    if (atomixRewardInProgress) return;
+  function sendMegaTonPostMessage(levelCleared, scoreReached) {
+    const level = Number(levelCleared);
+    const scoreValue = Number(scoreReached || 0);
+    const p1 = {
+      type: "LEVEL_COMPLETE",
+      gameId: MEGATON_TASK_ID,
+      level: level,
+      target: level,
+      score: scoreValue
+    };
+    const p2 = {
+      type: "TASK_REWARD",
+      gameId: MEGATON_TASK_ID,
+      target: level,
+      level: level,
+      score: scoreValue
+    };
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(p1, "*");
+        window.parent.postMessage(p2, "*");
+      }
+      if (window.opener) {
+        window.opener.postMessage(p1, "*");
+        window.opener.postMessage(p2, "*");
+      }
+    } catch (e) {
+      console.warn('[MegaTon] postMessage dispatch failed:', e);
+    }
+  }
+
+  function updateMegaTonWinBanner(message, isSuccess) {
+    const el = $('megatonRewardBanner');
+    if (!el) return;
+    el.textContent = message;
+    el.style.color = isSuccess ? '#5be3a1' : '#ffc94a';
+    el.style.borderColor = isSuccess ? 'rgba(91,227,161,.55)' : 'rgba(255,201,74,.45)';
+  }
+
+  async function checkAndSendMegaTonRewards(levelReached, coinsCollected, scoreReached) {
+    if (!megatonUid || megaTonRewardInProgress) return;
+    megaTonRewardInProgress = true;
 
     try {
-      atomixRewardInProgress = true;
-      const taskRes = await fetch(`${ATOMIX_DB_URL}/adminTasks/${ATOMIX_TASK_ID}.json`);
+      const safeUid = encodeURIComponent(megatonUid);
+      const taskUrl = `${MEGATON_DB_URL}/adminTasks/${encodeURIComponent(MEGATON_TASK_ID)}.json`;
+      const stateUrl = `${MEGATON_DB_URL}/users/${safeUid}/state.json`;
+
+      const taskRes = await fetch(taskUrl, { method: 'GET', cache: 'no-store' });
+      if (!taskRes.ok) throw new Error('MegaTon task rules request failed: HTTP ' + taskRes.status);
       const taskData = await taskRes.json();
-      if (!taskData || !taskData.levels || !Array.isArray(taskData.levels)) {
-        atomixRewardInProgress = false;
+
+      if (!taskData || taskData.active === false || taskData.enabled === false) {
+        updateMegaTonWinBanner('MegaTon task is not active right now.', false);
         return;
       }
 
-      const rewardToken = taskData.rewardToken || "DOGS";
-      const milestoneType = taskData.milestoneType || "level";
-
-      const tokenKeyMap = {
-        "DOGS": "dogsBalance",
-        "BONK": "bonkBalance",
-        "TRX": "trxBalance",
-        "FLOKI": "flokiBalance",
-        "PEPE": "pepeBalance"
-      };
-      const tokenKey = tokenKeyMap[rewardToken] || "dogsBalance";
-
-      const userRes = await fetch(`${ATOMIX_DB_URL}/users/${atomixUid}.json`);
-      const userData = await userRes.json();
-      if (!userData) {
-        atomixRewardInProgress = false;
+      const configuredLevels = Array.isArray(taskData.levels)
+        ? taskData.levels
+        : (Array.isArray(taskData.milestones) ? taskData.milestones : []);
+      if (!configuredLevels.length) {
+        updateMegaTonWinBanner('MegaTon task has no reward milestones configured.', false);
         return;
       }
 
-      const userTasks = userData.gameTasks || {};
-      const completedList = userTasks[ATOMIX_TASK_ID] || [];
-      const currentTokenBal = Number(userData[tokenKey] || 0);
+      const stateRes = await fetch(stateUrl, { method: 'GET', cache: 'no-store' });
+      if (!stateRes.ok) throw new Error('MegaTon user state request failed: HTTP ' + stateRes.status);
+      const stateData = await stateRes.json();
+      const userState = stateData && typeof stateData === 'object' ? stateData : {};
+      const userTasks = userState.gameTasks && typeof userState.gameTasks === 'object'
+        ? userState.gameTasks : {};
+      const existingList = Array.isArray(userTasks[MEGATON_TASK_ID])
+        ? userTasks[MEGATON_TASK_ID] : [];
+      const completedTargets = new Set(existingList.map(Number));
+      megaTonClaimedTargets.forEach(value => completedTargets.add(Number(value)));
 
-      const completedNumbers = completedList.map(Number);
-      localClaimedTargets.forEach(t => completedNumbers.push(Number(t)));
+      const milestoneType = String(taskData.milestoneType || taskData.targetType || 'level').toLowerCase();
+      let playerValue = Number(levelReached || 0);
+      if (milestoneType === 'coins') playerValue = Number(coinsCollected || 0);
+      else if (milestoneType === 'score') playerValue = Number(scoreReached || 0);
 
-      let playerValue = Number(levelReached || 1);
-      if (milestoneType === "coins") playerValue = Number(coinsCollected || 0);
-      else if (milestoneType === "score") playerValue = Number(scoreReached || 0);
-
-      let totalNewTokens = 0;
-      const newlyUnlocked = [];
-
-      taskData.levels.forEach(lvlObj => {
-        const targetValue = Number(lvlObj.lvl ?? lvlObj.target);
-        if (playerValue >= targetValue && !completedNumbers.includes(targetValue)) {
-          completedNumbers.push(targetValue);
-          localClaimedTargets.add(targetValue);
-          const rew = Number(lvlObj.reward || 0);
-          totalNewTokens += rew;
-          newlyUnlocked.push({ target: targetValue, rew: rew });
+      const unlocked = [];
+      configuredLevels.forEach(rule => {
+        if (!rule || typeof rule !== 'object') return;
+        const target = Number(rule.lvl ?? rule.target ?? rule.level);
+        const rewTon = Number(rule.reward ?? rule.rewTon ?? rule.ton ?? rule.rewardTon ?? 0);
+        if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(rewTon) || rewTon <= 0) return;
+        if (playerValue >= target && !completedTargets.has(target)) {
+          completedTargets.add(target);
+          unlocked.push({ target, rewTon });
         }
       });
 
-      if (newlyUnlocked.length > 0 && totalNewTokens > 0) {
-        const newBal = currentTokenBal + totalNewTokens;
-        userTasks[ATOMIX_TASK_ID] = completedNumbers;
-
-        const tx = Array.isArray(userData.tx) ? userData.tx : [];
-        newlyUnlocked.forEach(item => {
-          const label = (milestoneType === "coins") ? `${item.target} Coins` : (milestoneType === "score" ? `${item.target} Score` : `Level ${item.target}`);
-          tx.unshift({
-            t: `${taskData.title || "Pip's Rescue"} (${label})`,
-            a: item.rew,
-            c: rewardToken,
-            d: Date.now()
-          });
-
-          toast(`🎉 Level ${item.target} Completed! +${item.rew} ${rewardToken} Credited!`);
-          banner(`+${item.rew} ${rewardToken}!`, 1800);
-        });
-
-        const updates = {
-          [tokenKey]: newBal,
-          gameTasks: userTasks,
-          tx: tx.slice(0, 50)
-        };
-        if (rewardToken === "PEPE") {
-          updates["walletCoin5Balance"] = newBal;
-        }
-
-        await fetch(`${ATOMIX_DB_URL}/users/${atomixUid}.json`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(updates)
-        });
-
-        newlyUnlocked.forEach(item => {
-          const levelPayload = {
-            type: "LEVEL_COMPLETE",
-            gameId: ATOMIX_TASK_ID,
-            level: Number(item.target)
-          };
-          const rewardPayload = {
-            type: "TASK_REWARD",
-            gameId: ATOMIX_TASK_ID,
-            target: item.target,
-            level: item.target,
-            tokens: item.rew,
-            coin: rewardToken
-          };
-          if (window.parent && window.parent !== window) {
-            window.parent.postMessage(levelPayload, "*");
-            window.parent.postMessage(rewardPayload, "*");
-          }
-          if (window.opener) {
-            window.opener.postMessage(levelPayload, "*");
-            window.opener.postMessage(rewardPayload, "*");
-          }
-        });
+      if (!unlocked.length) {
+        updateMegaTonWinBanner('MegaTon Play connected · no new TON milestone for this level.', false);
+        return;
       }
-    } catch(e) {
-      console.error("Atomix Callback error:", e);
+
+      // MegaTon convention: 1000 points = 1.0000 TON.
+      let pointsToAdd = 0;
+      const hist = Array.isArray(userState.hist) ? userState.hist.slice() : [];
+      const now = Date.now();
+      const gameTitle = taskData.title || "Pip's Rescue";
+
+      unlocked.forEach(item => {
+        const points = item.rewTon >= 0.5
+          ? item.rewTon
+          : Math.round(item.rewTon * 10000) / 10;
+        pointsToAdd += points;
+        const tonLabel = item.rewTon.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        hist.unshift({
+          s: `${gameTitle} (Level ${item.target})`,
+          a: `+${tonLabel} TON`,
+          k: "t",
+          ts: now
+        });
+      });
+
+      const updatedTasks = Object.assign({}, userTasks);
+      updatedTasks[MEGATON_TASK_ID] = Array.from(completedTargets);
+      const newBalance = Number(userState.b || 0) + pointsToAdd;
+
+      const patchRes = await fetch(stateUrl, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          b: newBalance,
+          gameTasks: updatedTasks,
+          hist: hist.slice(0, 100)
+        })
+      });
+      if (!patchRes.ok) throw new Error('MegaTon reward PATCH failed: HTTP ' + patchRes.status);
+
+      unlocked.forEach(item => megaTonClaimedTargets.add(item.target));
+      const totalTon = unlocked.reduce((sum, item) => sum + item.rewTon, 0);
+      const tonText = totalTon.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+      const successMessage = `🎉 Level ${levelReached} Cleared! +${tonText} TON Credited in MegaTon Play!`;
+      updateMegaTonWinBanner(successMessage, true);
+      toast(successMessage);
+      banner(`+${tonText} TON · MegaTon Play`, 2200);
+    } catch (e) {
+      console.error('[MegaTon] Reward callback error:', e);
+      updateMegaTonWinBanner('MegaTon reward sync failed. Please retry after reconnecting.', false);
     } finally {
-      atomixRewardInProgress = false;
+      megaTonRewardInProgress = false;
     }
   }
 
@@ -2352,15 +2388,9 @@ button{font-family:inherit;color:inherit}
     // Immediate local save & cloud save
     writeSave();
 
-    // Trigger Atomix Reward Callback
-    checkAndSendAtomixRewards(conf.n, save.coins, score);
-
-    // Parent App / Popup iframe notification for Level Complete
-    try {
-      const completeEvent = { type: "LEVEL_COMPLETE", gameId: ATOMIX_TASK_ID, level: conf.n };
-      if (window.parent && window.parent !== window) window.parent.postMessage(completeEvent, "*");
-      if (window.opener) window.opener.postMessage(completeEvent, "*");
-    } catch(e){}
+    // MegaTon postMessage dispatch is immediate; Firebase reward sync runs asynchronously.
+    sendMegaTonPostMessage(conf.n, score);
+    checkAndSendMegaTonRewards(conf.n, save.coins, score);
 
     openModal('win', { stars, coins });
   }
@@ -2712,7 +2742,7 @@ button{font-family:inherit;color:inherit}
     screen = name;
     ['home', 'map', 'game'].forEach(n => { $(n).hidden = n !== name; });
     if (name === 'game') { resize(); requestAnimationFrame(() => { resize(); }); }
-    if (name === 'home') { $('hCoins').textContent = save.coins; updateAtomixBadge(); }
+    if (name === 'home') { $('hCoins').textContent = save.coins; updateMegaTonBadge(); }
     if (name === 'map') { $('mCoins').textContent = save.coins; buildMap(); }
   }
 
@@ -2736,6 +2766,7 @@ button{font-family:inherit;color:inherit}
       h = '<div class="ribbon">Level clear!</div><div class="stars-big">' + star(data.stars >= 1) + star(data.stars >= 2) + star(data.stars >= 3) + '</div>' +
         '<p class="msg">Score <b>' + score.toLocaleString() + '</b></p>' +
         '<div class="reward"><span class="coin"></span>+' + data.coins + '</div>' +
+        '<div id="megatonRewardBanner" class="megaton-reward-banner">' + (megatonUid ? 'Checking MegaTon Play TON rewards…' : '⚠️ Open via MegaTon Play to earn TON') + '</div>' +
         (conf.n < MAX_LEVEL ? '<button class="btn-big" data-act="pre" data-level="' + (conf.n + 1) + '">Next level</button>' : '<p class="msg muted">You finished every level. Legend!</p>') +
         '<div class="row"><button class="btn-ghost" data-act="start" data-level="' + conf.n + '">Replay</button><button class="btn-ghost" data-act="map">Map</button></div>';
     } else if (kind === 'lose') {
