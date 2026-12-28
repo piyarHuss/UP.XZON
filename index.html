@@ -45,11 +45,6 @@ window.addEventListener('load', function () {
 });
 </script>
 
-<!-- Firebase SDKs (v10 Compat) -->
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-
 <!-- Three.js & GLTF Loader for 3D GLB Models -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
@@ -244,7 +239,7 @@ button{font-family:inherit;color:inherit}
       </button>
       <div id="megatonStatusHome" class="megaton-pill">
         <span class="megaton-dot"></span>
-        <span id="megatonStatusTxt">CLOUD SYNCING...</span>
+        <span id="megatonStatusTxt">CONNECTING...</span>
       </div>
       <div class="coin-pill"><span class="coin"></span><span id="hCoins">0</span></div>
     </div>
@@ -322,7 +317,7 @@ button{font-family:inherit;color:inherit}
         <svg viewBox="0 0 24 24"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
       </div>
       <h2>Sync Status</h2>
-      <p id="offlineMsg">Syncing with cloud database. You can continue playing anytime!</p>
+      <p id="offlineMsg">Loading your saved progress…</p>
       <div class="offline-status online" id="offlineStatus">
         <span class="dot"></span><span id="offlineStatusText">ONLINE</span>
       </div>
@@ -336,15 +331,17 @@ button{font-family:inherit;color:inherit}
   'use strict';
 
   /* =====================================================================
-     FIREBASE-ONLY CLOUD SAVE (NO LOCALSTORAGE)
+     ONLINE SAVE: TELEGRAM CLOUD STORAGE
      ===================================================================== */
-  
-
-  let fbApp = null, fbAuth = null, fbDb = null;
-  let fbUserId = null, fbLoaded = false, firebaseConnected = false;
-  let saveDebounceTimer = null;
+  let cloudLoaded = false, cloudLoading = false, saveDebounceTimer = null, starChunks = 0;
   const DEFAULTS = { unlocked: 1, stars: {}, coins: 150, hammer: 3, shuffle: 3, sfx: true, music: true };
   let save = Object.assign({}, DEFAULTS);
+  const CHUNK = 4000;   // Telegram limit: 4096 characters per key
+
+  function cloud() {
+    const w = window.Telegram && window.Telegram.WebApp;
+    return (w && w.CloudStorage && w.initData && w.isVersionAtLeast && w.isVersionAtLeast('6.9')) ? w.CloudStorage : null;
+  }
 
   function setConnectionUI(state, message) {
     const overlay = $('offlineScreen'), status = $('offlineStatus');
@@ -353,107 +350,87 @@ button{font-family:inherit;color:inherit}
     overlay.hidden = state === 'ready';
     overlay.dataset.state = state;
     const heading = overlay.querySelector('h2');
-    if (heading) heading.textContent = state === 'loading' ? 'Loading Game' : (state === 'ready' ? 'Cloud Save Ready' : 'Connection Lost');
+    if (heading) heading.textContent = state === 'loading' ? 'Loading Game' : 'Connection Lost';
     status.classList.toggle('online', state === 'ready');
-    statusText.textContent = state === 'ready' ? 'ONLINE · CLOUD SYNCED' : (state === 'loading' ? 'CONNECTING' : 'OFFLINE');
-    msg.textContent = message || (state === 'ready'
-      ? 'Your progress is securely synced with the cloud.'
-      : state === 'loading' ? 'Connecting to the game server and loading your saved progress…'
-      : 'Connection to the game server was lost. Reconnect to continue playing.');
-    btn.textContent = state === 'ready' ? 'Continue Game' : 'Reconnect';
+    statusText.textContent = state === 'ready' ? 'ONLINE' : (state === 'loading' ? 'CONNECTING' : 'OFFLINE');
+    msg.textContent = message || (state === 'loading' ? 'Loading your saved progress\u2026'
+      : 'Internet connection lost. Reconnect to continue playing.');
+    btn.textContent = 'Reconnect';
     btn.disabled = state === 'loading';
   }
 
-  function applyLoadedData(data) {
-    if (data && typeof data === 'object') {
-      if (typeof data.unlocked === 'number') save.unlocked = Math.max(1, data.unlocked);
-      if (data.stars && typeof data.stars === 'object') save.stars = Object.assign({}, data.stars);
-      if (typeof data.coins === 'number') save.coins = data.coins;
-      if (typeof data.hammer === 'number') save.hammer = data.hammer;
-      if (typeof data.shuffle === 'number') save.shuffle = data.shuffle;
-      if (typeof data.sfx === 'boolean') save.sfx = data.sfx;
-      if (typeof data.music === 'boolean') save.music = data.music;
-    }
-    fbLoaded = true;
+  function cloudCall(run) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Cloud storage timeout')), 8000);
+      run((err, result) => { clearTimeout(timer); err ? reject(new Error(err)) : resolve(result); });
+    });
+  }
+
+  function refreshAll() {
     $('hCoins').textContent = save.coins;
     $('mCoins').textContent = save.coins;
     refreshTools();
     if (screen === 'map') buildMap();
     updateMegaTonBadge();
-    setConnectionUI('ready');
-    writeSave();
+  }
+
+  async function loadGame() {
+    if (!navigator.onLine) { setConnectionUI('offline'); return; }
+    if (cloudLoaded) { setConnectionUI('ready'); writeSave(); return; }
+    const cs = cloud();
+    if (!cs) {                       // Outside Telegram: playable, but not saved
+      setConnectionUI('ready'); refreshAll();
+      toast('Open in Telegram to save your progress');
+      return;
+    }
+    if (cloudLoading) return;
+    cloudLoading = true;
+    setConnectionUI('loading');
+    try {
+      const raw = await cloudCall(cb => cs.getItem('pips_save', cb));
+      if (raw) {
+        const data = JSON.parse(raw);
+        ['unlocked', 'coins', 'hammer', 'shuffle'].forEach(k => { if (typeof data[k] === 'number') save[k] = data[k]; });
+        ['sfx', 'music'].forEach(k => { if (typeof data[k] === 'boolean') save[k] = data[k]; });
+        starChunks = data.starChunks || 0;
+        if (starChunks) {
+          const keys = Array.from({ length: starChunks }, (_, i) => 'pips_stars_' + i);
+          const parts = await cloudCall(cb => cs.getItems(keys, cb));
+          const text = keys.map(k => parts[k] || '').join('');
+          save.stars = {};
+          for (let i = 0; i < text.length; i++) if (+text[i]) save.stars[i + 1] = +text[i];
+        }
+      }
+      cloudLoaded = true;
+      refreshAll();
+      setConnectionUI('ready');
+    } catch (err) {
+      console.error('[Save] Load failed:', err);
+      setConnectionUI('offline', 'Could not load your saved progress. Check your internet and tap Reconnect.');
+    } finally {
+      cloudLoading = false;
+    }
+  }
+
+  function pushSave() {
+    clearTimeout(saveDebounceTimer);
+    const cs = cloud();
+    if (!cs || !cloudLoaded || !navigator.onLine) return;
+    const top = Object.keys(save.stars).reduce((m, k) => Math.max(m, +k), 0);
+    let text = '';
+    for (let i = 1; i <= top; i++) text += save.stars[i] || 0;
+    const chunks = Math.ceil(text.length / CHUNK);
+    const failed = err => { if (err) { console.error('[Save] Failed:', err); toast('Progress not saved. Check your internet.'); } };
+    for (let i = 0; i < chunks; i++) cs.setItem('pips_stars_' + i, text.slice(i * CHUNK, (i + 1) * CHUNK), failed);
+    cs.setItem('pips_save', JSON.stringify({
+      unlocked: save.unlocked, coins: save.coins, hammer: save.hammer, shuffle: save.shuffle,
+      sfx: save.sfx, music: save.music, starChunks: chunks
+    }), failed);
   }
 
   function writeSave() {
-    if (!fbUserId || !fbDb || !firebaseConnected || !fbLoaded) return;
     clearTimeout(saveDebounceTimer);
-    saveDebounceTimer = setTimeout(() => {
-      const payload = {
-        playerId: fbUserId,
-        telegramUser: tgUser ? { id: tgUser.id, username: tgUser.username || '', name: tgUser.first_name || '' } : null,
-        unlocked: save.unlocked, stars: save.stars, coins: save.coins,
-        hammer: save.hammer, shuffle: save.shuffle, sfx: save.sfx, music: save.music,
-        lastUpdated: Date.now()
-      };
-      fbDb.ref('pips_players/' + fbUserId).update(payload).catch(err => {
-        console.error('[Firebase] Save failed:', err);
-        fbLoaded = false;
-        setConnectionUI('offline', 'Could not save your progress to the cloud. Check your connection and reconnect.');
-      });
-    }, 180);
-  }
-
-  function loadDataFromFirebase() {
-    if (!fbUserId || !fbDb || !firebaseConnected) return;
-    fbLoaded = false;
-    setConnectionUI('loading');
-    fbDb.ref('pips_players/' + fbUserId).once('value').then(snap => {
-      if (!firebaseConnected) return;
-      applyLoadedData(snap && snap.exists() ? snap.val() : null);
-    }).catch(err => {
-      console.error('[Firebase] Load failed:', err);
-      setConnectionUI('offline', 'Unable to load your cloud save. Check Firebase Realtime Database rules and your internet connection, then retry.');
-    });
-  }
-
-  function setupPlayerIdentity(authUid) {
-    if (tgUser && tgUser.id) fbUserId = 'tg_' + tgUser.id;
-    else if (megatonUid) fbUserId = 'megaton_' + megatonUid;
-    else if (authUid) fbUserId = 'anon_' + authUid;
-    else {
-      setConnectionUI('offline', 'Secure player sign-in failed. Enable Firebase Anonymous Authentication and reconnect.');
-      return;
-    }
-    loadDataFromFirebase();
-  }
-
-  function initFirebase() {
-    setConnectionUI('loading');
-    try {
-      if (typeof firebase === 'undefined' || !firebase.apps) throw new Error('Firebase SDK did not load');
-      fbApp = firebase.apps.length ? firebase.app() : firebase.initializeApp(firebaseConfig);
-      fbDb = firebase.database();
-      fbAuth = firebase.auth();
-      fbDb.ref('.info/connected').off();
-      fbDb.ref('.info/connected').on('value', snap => {
-        firebaseConnected = snap.val() === true;
-        if (!firebaseConnected) {
-          fbLoaded = false;
-          setConnectionUI('offline', 'No live server connection. Your game is paused until cloud connection returns.');
-          return;
-        }
-        if (fbAuth && fbAuth.currentUser) setupPlayerIdentity(fbAuth.currentUser.uid);
-      });
-      fbAuth.signInAnonymously().then(cred => {
-        setupPlayerIdentity(cred.user.uid);
-      }).catch(err => {
-        console.error('[Firebase] Sign-in failed:', err);
-        setConnectionUI('offline', 'Player sign-in failed. Enable Firebase Anonymous Authentication in Firebase Console and check your internet connection.');
-      });
-    } catch (err) {
-      console.error('[Firebase] Init failed:', err);
-      setConnectionUI('offline', 'Could not connect to Firebase. Check your internet connection and Firebase configuration.');
-    }
+    saveDebounceTimer = setTimeout(pushSave, 180);
   }
 
   /* =====================================================================
@@ -3011,27 +2988,13 @@ button{font-family:inherit;color:inherit}
      Online-only connection screen
      ===================================================================== */
   const offlineOverlay = $('offlineScreen'), btnRetryConn = $('btnRetryConn');
-  function showOfflineScreen() { setConnectionUI('offline'); }
-  function hideOfflineScreen() { if (fbLoaded && firebaseConnected) setConnectionUI('ready'); }
-
   if (btnRetryConn) {
-    btnRetryConn.addEventListener('click', () => {
-      ensureAudio();
-      if (!navigator.onLine) {
-        setConnectionUI('offline', 'Your device is offline. Turn on Wi-Fi or mobile data and retry.');
-        return;
-      }
-      initFirebase();
-    });
+    btnRetryConn.addEventListener('click', () => { ensureAudio(); loadGame(); });
   }
 
-  window.addEventListener('online', () => initFirebase());
-  window.addEventListener('offline', () => {
-    fbLoaded = false;
-    setConnectionUI('offline', 'Internet connection lost. Reconnect to load your cloud save and continue.');
-  });
-  window.addEventListener('beforeunload', () => writeSave());
-  window.addEventListener('pagehide', () => writeSave());
+  window.addEventListener('online', () => loadGame());
+  window.addEventListener('offline', () => setConnectionUI('offline'));
+  window.addEventListener('pagehide', () => pushSave());
 
   /* =====================================================================
      Game Loop & Boot
@@ -3055,8 +3018,7 @@ button{font-family:inherit;color:inherit}
   }
   
   refreshTools();
-  setConnectionUI('loading');
-  initFirebase();
+  loadGame();
   initAds();
   initToolIcons();
   Model3DManager.init();
